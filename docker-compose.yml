@@ -1,0 +1,86 @@
+# =============================================================================
+# Docker Compose — Payment Processing System
+# =============================================================================
+# Orquestra todos os serviços do MVP:
+#   - postgres  → persistência transacional (fonte da verdade)
+#   - rabbitmq  → barramento de mensagens (EDA)
+#   - backend   → API REST Django
+#   - celery    → workers assíncronos (consumidores de eventos)
+#
+# Por que separar containers?
+#   Cada serviço escala de forma independente — comum em fintechs onde
+#   workers de pagamento precisam de mais réplicas que a API em picos.
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pps_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-payment_processing}
+      POSTGRES_USER: ${POSTGRES_USER:-payment_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payment_pass}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-payment_user} -d ${POSTGRES_DB:-payment_processing}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: pps_rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-guest}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: pps_backend
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  celery:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: pps_celery
+    # Workers serão configurados na Etapa 6 — por ora, apenas aguarda o broker
+    command: celery -A core.config worker --loglevel=info
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      backend:
+        condition: service_started
+
+volumes:
+  postgres_data:

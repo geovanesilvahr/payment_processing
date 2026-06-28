@@ -1,0 +1,4 @@
+-r base.txt
+
+# Dependências exclusivas de desenvolvimento
+ipython>=8.0,<9.0
